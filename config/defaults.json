@@ -1,0 +1,17 @@
+{
+  "policy_version": "reformer-boundary-v1",
+  "lr_base": 0.04,
+  "lr_decay": 0.02,
+  "l1_clip_norm": 1.25,
+  "huber_delta": 0.75,
+  "temp_alarm_c": 985.0,
+  "long_tail_z": 2.4,
+  "trip_z": 5.5,
+  "min_scale_floor": 1e-4,
+  "max_parity_delta": 1e-9,
+  "late_grace_ms": 5000,
+  "sentinels": [-999.0, -9999.0, 9999.0],
+  "feature_anchors": [920.0, 3.2, 985.0, 3.1, 78.0],
+  "initial_weights": [0.18, -0.14, 0.11, 0.06, 0.09],
+  "initial_bias": 0.02
+}
