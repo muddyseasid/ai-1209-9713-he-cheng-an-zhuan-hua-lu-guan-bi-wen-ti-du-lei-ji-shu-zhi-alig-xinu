@@ -1,4 +1,4 @@
-.PHONY: test demo bench fault-replay serve
+.PHONY: test demo bench fault-replay resume-replay resume-bench serve
 
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
@@ -11,6 +11,12 @@ bench:
 
 fault-replay:
 	PYTHONPATH=src python3 -m reformer_tube_acc.cli fault-replay
+
+resume-replay:
+	PYTHONPATH=src python3 -m reformer_tube_acc.cli resume-replay
+
+resume-bench:
+	PYTHONPATH=src python3 -m reformer_tube_acc.cli resume-bench --items 1000
 
 serve:
 	PYTHONPATH=src python3 -m reformer_tube_acc.cli serve --host 0.0.0.0 --port 8000

@@ -12,6 +12,10 @@ from reformer_tube_acc.furnace_bench_probe import (
     FurnaceBenchProbeService,
     generate_synthetic_samples,
 )
+from reformer_tube_acc.furnace_resume import (
+    run_resume_replay as execute_resume_replay,
+    run_resume_scale_bench,
+)
 from reformer_tube_acc.furnace_row_in import TubeSkinSample, WindowSpec
 from reformer_tube_acc.http_api import create_server
 from reformer_tube_acc.reformer_snap_wal import LedgerConflictError, ReformerSnapWalService
@@ -106,6 +110,18 @@ def run_fault_replay() -> dict[str, object]:
         wal.close()
 
 
+def run_resume_replay() -> dict[str, object]:
+    """Run round-wise resume invariant replay (suspend/once-settle/dedup/trip/scale)."""
+    report = execute_resume_replay()
+    return {"command": "resume-replay", **report.to_dict()}
+
+
+def run_resume_bench(items: int = 1000) -> dict[str, object]:
+    """Run the thousand-tube resume time/memory scale probe."""
+    report = run_resume_scale_bench(items=items)
+    return {"command": "resume-bench", **report.to_dict()}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="reformer-acc",
@@ -120,6 +136,18 @@ def build_parser() -> argparse.ArgumentParser:
     bench_p.add_argument("--batch-size", type=int, default=50, help="Micro-batch size")
 
     sub.add_parser("fault-replay", aliases=["fuzz"], help="Run multi-scenario fault replay")
+
+    resume_replay_p = sub.add_parser(
+        "resume-replay",
+        aliases=["resume-fault-replay", "resume-fuzz"],
+        help="Run round-wise resume completion, dedup, once-settle and trip refresh replay",
+    )
+    resume_replay_p.set_defaults(resume_command="replay")
+
+    resume_bench_p = sub.add_parser(
+        "resume-bench", help="Run thousand-tube resume throughput and memory benchmark"
+    )
+    resume_bench_p.add_argument("--items", type=int, default=1000, help="Target tube count")
 
     serve_p = sub.add_parser("serve", help="Start standard-library HTTP server")
     serve_p.add_argument("--host", default="0.0.0.0", help="Bind host")
@@ -147,6 +175,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         out = run_fault_replay()
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0 if out.get("all_passed") else 1
+    if args.subcommand in {"resume-replay", "resume-fault-replay", "resume-fuzz"}:
+        out = run_resume_replay()
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0 if out.get("all_passed") else 1
+    if args.subcommand == "resume-bench":
+        out = run_resume_bench(items=args.items)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0 if out.get("linear_ok") else 1
     if args.subcommand == "serve":
         server, wal = create_server(args.host, args.port, db_path=args.db_path)
         try:

@@ -22,6 +22,7 @@
 - `hotspot_trip_gate`：区分瞬时测温离群跳点与真实高负荷长尾超温样本（对长尾样本降权保留而不直接丢弃），并校验版本一致性、对拍误差上限与超温跳闸条件。
 - `tube_audit_sync`：生成批前/批后权重与梯度核对摘要，同步写入提交或回滚冻结审计日志。
 - `furnace_bench_probe`：串联全链路管线，提供五态批不变对拍器、故障回放集与基于 `tracemalloc` 的线性复杂度压测。
+- `furnace_resume`：红外断线后的分轮续传协调器。维护会话/管位清单与包级、管位级两级幂等，未收齐管排挂起；收齐后把去重规范集交回 `furnace_bench_probe` 的批次入口，经既有 WAL 事务只结清一次并刷新整炉跳闸；附带确定性续传故障回放与千管 O(N) 耗时/内存压测（`furnace_resume_sync`、`tube_round_resume` 为同名兼容门面）。
 
 ## 3. 跨模块版本传播与冻结链路
 
@@ -29,3 +30,14 @@
 2. `pyro_sentinel_mask`、`tube_pair_reduce` 与 `creep_weight_sched` 绑定同一 `policy_version` 与 `policy_digest`；检测到版本或摘要变化时，清空遗留梯度累积向量并按新边界重算。
 3. `hotspot_trip_gate` 与 `tube_audit_sync` 核验 `expected_revision` 与目标 `batch_id` 冻结态；若期间发生策略升级、回滚或批次撤回，提交被拒绝且陈旧产物无法落盘。
 4. `rollback_to_revision` 与 `retract_batch` 在 `BEGIN IMMEDIATE` 事务中恢复目标检查点快照，并将目标修订之后受影响的批次记录标记为 `frozen`。
+
+## 4. 分轮续传与一次性结清 (`furnace_resume`)
+
+红外断线场景下，同一炉次扫描网格被拆成多个运输轮次的乱序包，重试与补包交错到达。若每个半包都直接走批次提交，整炉寿命权重/步数与跳闸会随到包集合抖动，重试还会重复计样。续传层用“会话状态机 + 两级去重 + 单一结清入口”消除该问题：
+
+1. **会话与清单**：`FurnaceResumeCoordinator` 以 `resume_id` 维护内存会话（HTTP 服务进程内共享，WAL 仍是已结清批次的系统账本）。清单由 `RowExpectation(bank_id, row_code, tube_nos, scan_seq)` 展开为管位身份 `(bank, row, tube_no, scan_seq)`；覆盖率只按清单计算。
+2. **挂起而非发布**：覆盖率不足时会话为 `pending`（或策略阈值下的 `ready`），不调用 `commit_batch`，WAL 修订号与 `overtemp_trip_active` 保持上一已发布炉次状态；`preview_furnace_state` 只做只读流水线计算，供运行侧观察“半炉提示”，不写账本。
+3. **两级幂等**：包级以 `packet_id → 样本载荷 SHA-256` 识别完全重放（重试元数据如 `attempt` 不进摘要）；管位级以四元组身份合并，换 `packet_id` 的重包只增加 `duplicate_sample_count`，不产生第二条样本。乱序由既有 `canonical_sample_key` 排序与确定性树形归约吸收；`slot_padded` 空管位在掩码阶段零贡献；时间窗外补包在入会话前计数拦截。
+4. **系统决定结清时机**：`ResumeSettlementPolicy(auto_settle, required_coverage_ratio, allow_force_settle)` 表达“收齐自动结清”与“交班时限强制部分结清”两种决策；强制结清在报告中标记 `forced` 与覆盖率，避免把半炉结果伪装成整炉结果。
+5. **只结清一次且结果等价**：结清时把去重后的规范样本集交给 `submit_and_commit_batch(batch_id=resume_id, ...)`，复用乐观锁、微批/整批对拍、门控、WAL 载荷幂等与审计；协调器锁保证并发/重复 settle 只有一次提交，之后返回 `already_settled` 缓存报告。由于提交的是与规范完整集相同的有序样本集合和相同 `batch_size`，微批路径的归一化统计、梯度与权重与一次性整批提交逐位一致（回放对拍最大偏差 `0.0`），跳闸也由同一门控按完整炉态重新计算，杜绝沿用半炉提示。
+6. **规模约束**：入包为 O(样本) 增量合并与集合去重，结清复用 O(N) 管线；千管（1000 管位、17 包、含重包）实测约 0.2 s 量级、`tracemalloc` 峰值约 2.5 MB，压测以小/目标尺度耗时与内存比率 ≤ 6 且绝对峰值 ≤ 256 MiB、耗时 ≤ 30 s 为 `linear_ok` 门槛。

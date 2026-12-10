@@ -85,6 +85,17 @@ class FurnaceBenchProbeService:
         self.gate = HotspotTripGateService()
         self.audit = TubeAuditSyncService(wal)
 
+    def create_resume_coordinator(self) -> "object":
+        """Create a round-wise resume coordinator sharing this probe and WAL.
+
+        The resume coordinator reuses :meth:`submit_and_commit_batch` as its single
+        settlement entry so resume commits inherit the same parity, gate, idempotency
+        and audit guarantees.
+        """
+        from reformer_tube_acc.furnace_resume import FurnaceResumeCoordinator
+
+        return FurnaceResumeCoordinator(self.wal, probe=self)
+
     def execute_mode(
         self,
         raw_items: Iterable[TubeSkinSample | dict[str, Any]],
@@ -290,6 +301,7 @@ class FurnaceBenchProbeService:
             weights=micro_upd.next_weights,
             bias=micro_upd.next_bias,
             step=micro_upd.next_step,
+            canonical_digest=micro_upd.canonical_digest,
         )
 
     def run_linear_bench(self, items: int = 1500, batch_size: int = 50) -> LinearBenchReport:

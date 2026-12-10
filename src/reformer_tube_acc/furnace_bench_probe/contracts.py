@@ -46,6 +46,7 @@ class PipelineCommitResponse:
     weights: tuple[float, float, float, float, float]
     bias: float
     step: int
+    canonical_digest: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +66,7 @@ class PipelineCommitResponse:
             "weights": list(self.weights),
             "bias": self.bias,
             "step": self.step,
+            "canonical_digest": self.canonical_digest,
         }
 
 
